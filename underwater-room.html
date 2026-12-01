@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Underwater Stone Room</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #031b2a; font-family: Arial, sans-serif; }
+    #scene { display:block; width:100%; height:100%; }
+    #panel {
+      position: fixed; top: 18px; left: 18px; z-index: 2; color: #e9fbff;
+      background: rgba(2, 25, 40, .72); border: 1px solid rgba(154,226,239,.35);
+      border-radius: 12px; padding: 13px 16px; max-width: 290px;
+      box-shadow: 0 8px 28px rgba(0,0,0,.25); backdrop-filter: blur(8px);
+    }
+    #panel strong { display:block; font-size: 15px; margin-bottom: 5px; letter-spacing:.04em; }
+    #panel span { font-size: 12px; color:#b9e5ee; line-height:1.5; }
+    #hint { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); color:#e8fbff;
+      background:rgba(2,25,40,.72); border:1px solid rgba(154,226,239,.3); border-radius:999px;
+      padding:9px 15px; font-size:12px; text-align:center; white-space:nowrap; }
+    #error { display:none; position:fixed; inset:auto 18px 65px 18px; color:white; background:#7a1f2a; padding:12px; border-radius:8px; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <strong>THE SUNKEN CHAMBER</strong>
+    <span>An ancient stone room beneath the ocean.<br>Use W A S D to move and your mouse to look around.</span>
+  </div>
+  <div id="hint">Click the room to explore · WASD move · Mouse look · ESC unlock mouse</div>
+  <div id="error"></div>
+  <canvas id="scene"></canvas>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+    const canvas = document.querySelector('#scene');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x06334a);
+    scene.fog = new THREE.FogExp2(0x06334a, 0.035);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.65, 5.7);
+
+    scene.add(new THREE.HemisphereLight(0x9cecff, 0x142c32, 1.35));
+    const blueLight = new THREE.PointLight(0x35c9e8, 95, 18, 2);
+    blueLight.position.set(0, 3.4, 0);
+    scene.add(blueLight);
+    const sideLight = new THREE.PointLight(0x1689bd, 55, 13, 2);
+    sideLight.position.set(-3.5, 2.2, -2.5);
+    scene.add(sideLight);
+
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x657b7d, roughness: 0.95, metalness: 0.02 });
+    const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x354e54, roughness: 1 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x243f48, roughness: 0.85 });
+    const groutMat = new THREE.MeshStandardMaterial({ color: 0x263c40, roughness: 1 });
+
+    function box(w,h,d,mat,x,y,z,cast=true,receive=true) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+      mesh.position.set(x,y,z); mesh.castShadow=cast; mesh.receiveShadow=receive; scene.add(mesh); return mesh;
+    }
+
+    // Room shell: open front so the whole chamber is visible.
+    box(10, .35, 10, floorMat, 0, -.18, 0);
+    box(10, .35, 10, darkStoneMat, 0, 5.05, 0);
+    box(.35, 5, 10, darkStoneMat, -5, 2.35, 0);
+    box(.35, 5, 10, darkStoneMat, 5, 2.35, 0);
+    box(10, 5, .35, darkStoneMat, 0, 2.35, -5);
+
+    // Stone brick courses on walls.
+    function brickWall(axis, fixed, length=9.45, height=4.65) {
+      const rows=8, brickH=height/rows, brickW=1.55;
+      for(let r=0;r<rows;r++) {
+        const offset=(r%2)*brickW/2;
+        for(let p=-length/2; p<length/2; p+=brickW) {
+          const along=Math.min(brickW-.045, length/2-p);
+          if(along<.2) continue;
+          const x=axis==='z' ? p+along/2+offset : fixed;
+          const z=axis==='z' ? fixed : p+along/2+offset;
+          const w=axis==='z' ? along : .31;
+          const d=axis==='z' ? .31 : along;
+          const y=-.0 + r*brickH + brickH/2;
+          const mat=(Math.random()>.78)?darkStoneMat:stoneMat;
+          const b=box(w,brickH-.045,d,mat,x,y,z);
+          b.rotation.y=(Math.random()-.5)*.012;
+        }
+      }
+    }
+    brickWall('z',-4.78);
+    brickWall('x',-4.78);
+    brickWall('x',4.78);
+
+    // Ceiling stone slabs.
+    for(let x=-4;x<=4;x+=2) for(let z=-4;z<=4;z+=2) {
+      box(1.92,.18,1.92,Math.random()>.75?darkStoneMat:stoneMat,x,4.82,z);
+    }
+
+    // Floor water: translucent blue surface with subtle wave animation.
+    const waterGeo = new THREE.PlaneGeometry(9.25, 9.25, 70, 70);
+    waterGeo.rotateX(-Math.PI/2);
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: 0x168fb0, roughness: 0.22, metalness: 0.12,
+      transparent: true, opacity: 0.43, transmission: 0.12,
+      side: THREE.DoubleSide, clearcoat: 0.8, clearcoatRoughness: 0.15
+    });
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y=.42; water.receiveShadow=true; scene.add(water);
+    const baseWater = waterGeo.attributes.position.array.slice();
+
+    // Decorative ripples on the water surface.
+    const rippleMat = new THREE.MeshBasicMaterial({ color:0x8cecff, transparent:true, opacity:.17, side:THREE.DoubleSide });
+    for(let i=0;i<14;i++) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(.18,.21,48), rippleMat);
+      ring.rotation.x=-Math.PI/2;
+      ring.position.set((Math.random()-.5)*7,.445,(Math.random()-.5)*7);
+      ring.scale.setScalar(.65+Math.random()*1.4);
+      scene.add(ring);
+    }
+
+    // Tridents: decorative, stationary props with three prongs.
+    const gold = new THREE.MeshStandardMaterial({ color:0xb7c9c4, metalness:.82, roughness:.25 });
+    const shaftMat = new THREE.MeshStandardMaterial({ color:0x8d7650, metalness:.55, roughness:.4 });
+    function makeTrident(x,y,z,rot=0,scale=1) {
+      const group=new THREE.Group();
+      const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.045,.06,2.25,10),shaftMat);
+      shaft.position.y=0; group.add(shaft);
+      const collar=new THREE.Mesh(new THREE.TorusGeometry(.09,.025,8,18),gold);
+      collar.position.y=.76; group.add(collar);
+      const prongGeo=new THREE.CylinderGeometry(.025,.055,.72,8);
+      for(let i=-1;i<=1;i++) {
+        const prong=new THREE.Mesh(prongGeo,gold);
+        prong.position.set(i*.19,1.35-(Math.abs(i)*.10),0);
+        prong.rotation.z=i*.10; group.add(prong);
+        const tip=new THREE.Mesh(new THREE.ConeGeometry(.055,.22,8),gold);
+        tip.position.set(i*.19,1.82-(Math.abs(i)*.10),0); group.add(tip);
+      }
+      const cross=new THREE.Mesh(new THREE.CylinderGeometry(.035,.035,.55,8),gold);
+      cross.rotation.z=Math.PI/2; cross.position.y=1.02; group.add(cross);
+      group.position.set(x,y,z); group.rotation.z=rot; group.scale.setScalar(scale);
+      group.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+      scene.add(group); return group;
+    }
+    makeTrident(-3.85,1.05,-3.9,-.18,.95);
+    makeTrident(3.85,1.0,-3.9,.16,.9);
+    makeTrident(-4.55,1.0,1.8,-.12,.78);
+    makeTrident(4.5,1.0,1.8,.22,.82);
+
+    // Stone pillars and simple wall details.
+    for(const x of [-4.25,4.25]) {
+      for(const z of [-4.25,4.25]) {
+        box(.62,4.6,.62,darkStoneMat,x,2.3,z);
+        box(.82,.28,.82,stoneMat,x,4.55,z);
+        box(.82,.28,.82,stoneMat,x,.18,z);
+      }
+    }
+
+    // Tiny floating particles for underwater atmosphere.
+    const particleCount=260;
+    const particlePositions=new Float32Array(particleCount*3);
+    for(let i=0;i<particleCount;i++) {
+      particlePositions[i*3]=(Math.random()-.5)*9;
+      particlePositions[i*3+1]=Math.random()*4.7;
+      particlePositions[i*3+2]=(Math.random()-.5)*9;
+    }
+    const particleGeo=new THREE.BufferGeometry();
+    particleGeo.setAttribute('position',new THREE.BufferAttribute(particlePositions,3));
+    const particles=new THREE.Points(particleGeo,new THREE.PointsMaterial({color:0xb7f5ff,size:.035,transparent:true,opacity:.55}));
+    scene.add(particles);
+
+    // First-person pointer-lock controls, implemented without extra libraries.
+    let yaw=0, pitch=0, locked=false;
+    const keys={};
+    canvas.addEventListener('click',()=>canvas.requestPointerLock?.());
+    document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===canvas;});
+    document.addEventListener('mousemove',e=>{
+      if(!locked) return;
+      yaw-=e.movementX*.0022;
+      pitch-=e.movementY*.0022;
+      pitch=Math.max(-1.25,Math.min(1.25,pitch));
+    });
+    document.addEventListener('keydown',e=>{keys[e.code]=true;});
+    document.addEventListener('keyup',e=>{keys[e.code]=false;});
+    const clock=new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t=clock.getElapsedTime(), dt=Math.min(clock.getDelta(),.04);
+      camera.rotation.order='YXZ';
+      camera.rotation.y=yaw; camera.rotation.x=pitch;
+      const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+      const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+      const speed=3.1*dt;
+      if(keys.KeyW||keys.ArrowUp) camera.position.addScaledVector(forward,speed);
+      if(keys.KeyS||keys.ArrowDown) camera.position.addScaledVector(forward,-speed);
+      if(keys.KeyA||keys.ArrowLeft) camera.position.addScaledVector(right,-speed);
+      if(keys.KeyD||keys.ArrowRight) camera.position.addScaledVector(right,speed);
+      camera.position.x=THREE.MathUtils.clamp(camera.position.x,-4.25,4.25);
+      camera.position.z=THREE.MathUtils.clamp(camera.position.z,-4.25,4.25);
+      camera.position.y=THREE.MathUtils.clamp(camera.position.y,.65,3.9);
+
+      const pos=waterGeo.attributes.position;
+      for(let i=0;i<pos.count;i++) {
+        const x=baseWater[i*3], z=baseWater[i*3+2];
+        pos.array[i*3+1]=baseWater[i*3+1]+.035*Math.sin(x*1.7+t*1.3)*Math.cos(z*1.4+t);
+      }
+      pos.needsUpdate=true; waterGeo.computeVertexNormals();
+      particles.position.y=.04*Math.sin(t*.35);
+      blueLight.intensity=88+8*Math.sin(t*1.6);
+      renderer.render(scene,camera);
+    }
+    animate();
+
+    window.addEventListener('resize',()=>{
+      camera.aspect=window.innerWidth/window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth,window.innerHeight);
+    });
+  </script>
+</body>
+</html>
