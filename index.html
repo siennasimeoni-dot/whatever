@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Room Explorer</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; font-family: Arial, Helvetica, sans-serif; background: #10131b; color: #fff; }
+    canvas { display: block; }
+    #overlay {
+      position: fixed; inset: 0; display: grid; place-items: center; z-index: 5;
+      background: linear-gradient(135deg, rgba(12,17,27,.88), rgba(20,29,43,.72));
+      padding: 24px; text-align: center; transition: opacity .25s ease;
+    }
+    #panel { width: min(440px, 100%); padding: 30px; border: 1px solid rgba(255,255,255,.18); border-radius: 22px; background: rgba(25,34,49,.82); box-shadow: 0 24px 80px rgba(0,0,0,.35); }
+    h1 { margin: 0 0 10px; font-size: clamp(26px, 5vw, 38px); letter-spacing: -.8px; }
+    p { color: #c6d0df; line-height: 1.55; margin: 8px 0 20px; }
+    button { border: 0; border-radius: 999px; padding: 13px 24px; color: #17202d; background: #d7e6f5; font-size: 15px; font-weight: 700; cursor: pointer; }
+    button:hover { background: #fff; }
+    #hud { position: fixed; z-index: 3; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+    .pill { background: rgba(15,21,32,.72); border: 1px solid rgba(255,255,255,.15); border-radius: 12px; padding: 10px 13px; color: #e8eef7; font-size: 12px; backdrop-filter: blur(8px); }
+    #reset { pointer-events: auto; padding: 10px 14px; font-size: 12px; color: #fff; background: rgba(15,21,32,.78); border: 1px solid rgba(255,255,255,.2); }
+    #crosshair { position: fixed; z-index: 2; left: 50%; top: 50%; width: 6px; height: 6px; border: 1px solid rgba(255,255,255,.8); border-radius: 50%; transform: translate(-50%,-50%); pointer-events: none; opacity: 0; }
+    #hint { position: fixed; z-index: 3; bottom: 18px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+    @media (max-width: 600px) { #hint { white-space: normal; width: calc(100% - 32px); text-align: center; } }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="overlay">
+    <div id="panel">
+      <h1>Room Explorer</h1>
+      <p>Step inside your 3D room. Move with <b>W A S D</b>, look around with your mouse, and press <b>ESC</b> to release the mouse.</p>
+      <button id="start">ENTER THE ROOM</button>
+    </div>
+  </div>
+  <div id="hud">
+    <div class="pill">3D ROOM EXPLORER · FIRST-PERSON VIEW</div>
+    <button id="reset">RESET VIEW ↺</button>
+  </div>
+  <div id="crosshair"></div>
+  <div id="hint" class="pill">WASD to move · Mouse to look · ESC to unlock mouse</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { PointerLockControls } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/PointerLockControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xaec4d7);
+    scene.fog = new THREE.Fog(0xaec4d7, 16, 34);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.65, 4.1);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new PointerLockControls(camera, document.body);
+    const overlay = document.getElementById('overlay');
+    const crosshair = document.getElementById('crosshair');
+    document.getElementById('start').addEventListener('click', () => controls.lock());
+    document.getElementById('reset').addEventListener('click', () => {
+      camera.position.set(0, 1.65, 4.1);
+      camera.rotation.set(0, 0, 0);
+    });
+    controls.addEventListener('lock', () => { overlay.style.display = 'none'; crosshair.style.opacity = '1'; });
+    controls.addEventListener('unlock', () => { overlay.style.display = 'grid'; crosshair.style.opacity = '0'; });
+
+    const mat = (color, roughness = 0.8, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const floorMat = mat(0x9b8068);
+    const wallMat = mat(0xe7e2d8);
+    const backWallMat = mat(0xd6e0e5);
+    const darkMat = mat(0x394b5c);
+    const woodMat = mat(0x80583e);
+    const creamMat = mat(0xe8d9c4);
+
+    function addBox(name, size, position, material, cast = true, receive = true) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+      mesh.name = name;
+      mesh.position.set(...position);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      scene.add(mesh);
+      return mesh;
+    }
+
+    // Room shell: 10m x 10m with a high ceiling. The front wall is intentionally open for entry.
+    addBox('Floor', [10, .2, 10], [0, -.1, 0], floorMat);
+    addBox('Back wall', [10, 3.2, .2], [0, 1.5, -5], backWallMat);
+    addBox('Left wall', [.2, 3.2, 10], [-5, 1.5, 0], wallMat);
+    addBox('Right wall', [.2, 3.2, 10], [5, 1.5, 0], wallMat);
+    addBox('Ceiling', [10, .18, 10], [0, 3.2, 0], mat(0xf5f3ee), false);
+    // Skirting boards
+    addBox('Back skirting', [9.7, .13, .08], [0, .07, -4.87], mat(0xfaf8f2));
+    addBox('Left skirting', [.08, .13, 9.7], [-4.87, .07, 0], mat(0xfaf8f2));
+    addBox('Right skirting', [.08, .13, 9.7], [4.87, .07, 0], mat(0xfaf8f2));
+
+    // Large window on the back wall, with a simple outdoor view.
+    addBox('Window frame', [3.5, 1.85, .12], [0, 2.0, -4.86], mat(0x34495a, .45, .2));
+    addBox('Window glass', [3.28, 1.63, .035], [0, 2.0, -4.78], new THREE.MeshStandardMaterial({ color: 0x9dc7df, roughness: .18, metalness: .12, transparent: true, opacity: .8 }));
+    addBox('Window vertical divider', [.055, 1.65, .06], [0, 2.0, -4.72], mat(0xf1eee8));
+    addBox('Window horizontal divider', [3.3, .055, .06], [0, 2.0, -4.72], mat(0xf1eee8));
+    // Distant green shapes visible through the window.
+    const outdoor = new THREE.Group(); scene.add(outdoor);
+    for (let i = 0; i < 9; i++) {
+      const tree = new THREE.Mesh(new THREE.SphereGeometry(.35 + (i % 3) * .09, 12, 10), mat(i % 2 ? 0x688b70 : 0x78977a));
+      tree.position.set(-1.45 + i * .36, 1.12 + (i % 3) * .08, -4.67);
+      tree.scale.y = 1.25; outdoor.add(tree);
+    }
+    addBox('Window sill', [3.7, .12, .28], [0, 1.05, -4.72], mat(0xf5f1e9));
+
+    // Rug
+    addBox('Rug', [4.1, .035, 3.0], [0, .025, .3], mat(0x536d78));
+    addBox('Rug centre', [3.75, .012, 2.65], [0, .049, .3], mat(0x718991));
+
+    // Sofa against the left wall
+    addBox('Sofa base', [2.7, .42, 1.05], [-3.35, .38, -.9], mat(0x536b70));
+    addBox('Sofa back', [2.7, .95, .28], [-3.35, .88, -1.35], mat(0x536b70));
+    for (const x of [-4.45, -3.35, -2.25]) addBox('Sofa cushion', [.82, .18, .82], [x, .69, -.88], mat(0x71878a));
+    for (const x of [-4.45, -2.25]) addBox('Sofa arm', [.25, .62, 1.05], [x, .58, -.9], mat(0x465d63));
+    addBox('Sofa pillow 1', [.55, .55, .18], [-4.0, 1.0, -1.15], creamMat).rotation.z = -.15;
+    addBox('Sofa pillow 2', [.55, .55, .18], [-2.8, 1.0, -1.15], mat(0xc5a88b)).rotation.z = .15;
+
+    // Coffee table
+    addBox('Coffee table top', [2.1, .13, 1.1], [-1.25, .58, .25], woodMat);
+    for (const x of [-2.1, -.4]) for (const z of [-.12, .62]) addBox('Coffee table leg', [.09, .52, .09], [x, .29, z], darkMat);
+    addBox('Book', [.55, .07, .38], [-1.55, .69, .2], mat(0xd5c6ad));
+    addBox('Book cover', [.57, .025, .4], [-1.55, .735, .2], mat(0x9c6c59));
+    const vase = new THREE.Mesh(new THREE.CylinderGeometry(.13, .19, .35, 20), mat(0xd7c7ae));
+    vase.position.set(-.85, .82, .3); vase.castShadow = true; scene.add(vase);
+
+    // Desk and chair at the right side
+    addBox('Desk top', [2.0, .13, .85], [3.65, 1.05, -1.2], woodMat);
+    for (const x of [2.85, 4.45]) for (const z of [-1.48, -.92]) addBox('Desk leg', [.09, 1.0, .09], [x, .5, z], darkMat);
+    addBox('Monitor', [1.0, .68, .08], [3.65, 1.48, -1.42], darkMat);
+    addBox('Monitor screen', [.88, .55, .025], [3.65, 1.49, -1.365], mat(0x547d91, .3));
+    addBox('Keyboard', [.75, .045, .25], [3.65, 1.15, -.88], mat(0x303a45));
+    addBox('Chair seat', [.8, .18, .75], [3.65, .58, .15], mat(0x485d70));
+    addBox('Chair back', [.8, .85, .16], [3.65, 1.02, .52], mat(0x485d70));
+    addBox('Chair post', [.12, .48, .12], [3.65, .28, .15], darkMat);
+    addBox('Chair base', [.9, .08, .12], [3.65, .08, .15], darkMat);
+
+    // Tall plant in the back-right corner
+    addBox('Plant pot', [.55, .55, .55], [4.15, .28, -4.0], mat(0xb77d5d));
+    const stemMat = mat(0x55785c);
+    for (let i = 0; i < 7; i++) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(.25, 12, 10), mat(i % 2 ? 0x6f9872 : 0x4f795d));
+      leaf.scale.set(.65, 1.8, .55);
+      leaf.position.set(4.15 + Math.sin(i * 2.4) * .35, .85 + (i % 3) * .35, -4 + Math.cos(i * 2.4) * .25);
+      leaf.rotation.z = Math.sin(i * 2.4) * .45;
+      leaf.castShadow = true; scene.add(leaf);
+    }
+
+    // Floor lamp near sofa
+    const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, 1.55, 12), darkMat);
+    lampStem.position.set(-4.2, .88, 1.0); scene.add(lampStem);
+    const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(.28, .4, .35, 20, 1, true), mat(0xe4d5b8));
+    lampShade.position.set(-4.2, 1.72, 1.0); scene.add(lampShade);
+    const lampLight = new THREE.PointLight(0xffd6a0, 18, 5);
+    lampLight.position.set(-4.2, 1.55, 1.0); scene.add(lampLight);
+
+    // Ceiling light
+    const ceilingLight = new THREE.Mesh(new THREE.CylinderGeometry(.55, .55, .09, 32), mat(0xf8f0d9, .35));
+    ceilingLight.position.set(0, 3.04, 0); scene.add(ceilingLight);
+    const mainLight = new THREE.PointLight(0xffedcf, 65, 15);
+    mainLight.position.set(0, 2.85, 0); mainLight.castShadow = true;
+    mainLight.shadow.mapSize.set(1024, 1024); mainLight.shadow.camera.near = .1; mainLight.shadow.camera.far = 15;
+    scene.add(mainLight);
+
+    // Soft daylight entering from the window and general ambient fill.
+    scene.add(new THREE.AmbientLight(0xffffff, .65));
+    const sun = new THREE.DirectionalLight(0xffe8ca, 2.0);
+    sun.position.set(-3, 7, 4); sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -8; sun.shadow.camera.right = 8; sun.shadow.camera.top = 8; sun.shadow.camera.bottom = -8;
+    scene.add(sun);
+
+    // Movement
+    const keys = { forward: false, backward: false, left: false, right: false };
+    const keyMap = { KeyW: 'forward', ArrowUp: 'forward', KeyS: 'backward', ArrowDown: 'backward', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
+    document.addEventListener('keydown', (event) => { if (keyMap[event.code]) { keys[keyMap[event.code]] = true; event.preventDefault(); } });
+    document.addEventListener('keyup', (event) => { if (keyMap[event.code]) keys[keyMap[event.code]] = false; });
+    controls.addEventListener('unlock', () => { Object.keys(keys).forEach(k => keys[k] = false); });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), .05);
+      if (controls.isLocked) {
+        const speed = 3.2 * delta;
+        if (keys.forward) controls.moveForward(speed);
+        if (keys.backward) controls.moveForward(-speed);
+        if (keys.left) controls.moveRight(-speed);
+        if (keys.right) controls.moveRight(speed);
+        // Keep the player inside the room and at standing eye height.
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -4.55, 4.55);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -4.55, 4.55);
+        camera.position.y = 1.65;
+      }
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    });
+  </script>
+</body>
+</html>
